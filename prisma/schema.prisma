@@ -1,0 +1,161 @@
+// Marketplace MVP — schema Prisma
+// Documentație: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  BUYER
+  SELLER
+  ADMIN
+}
+
+enum OrderStatus {
+  PENDING // checkout creat, plata neconfirmată
+  PAID // plata confirmată prin webhook
+  FULFILLED // vânzătorul a expediat
+  CANCELLED
+  REFUNDED
+}
+
+model User {
+  id            String    @id @default(cuid())
+  name          String?
+  email         String    @unique
+  passwordHash  String? // null dacă folosește doar OAuth
+  emailVerified DateTime?
+  image         String?
+  role          Role      @default(BUYER)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  // Profil de vânzător (Stripe Connect)
+  seller   Seller?
+  products Product[] @relation("SellerProducts")
+  orders   Order[] // comenzi în calitate de cumpărător
+
+  accounts Account[]
+  sessions Session[]
+}
+
+// Profil de vânzător + cont Stripe Connect
+model Seller {
+  id                  String   @id @default(cuid())
+  userId              String   @unique
+  user                User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  displayName         String
+  bio                 String?
+  // Stripe Connect
+  stripeAccountId     String?  @unique // acct_...
+  chargesEnabled      Boolean  @default(false) // poate primi plăți
+  payoutsEnabled      Boolean  @default(false) // poate primi payout-uri
+  onboardingComplete  Boolean  @default(false)
+  createdAt           DateTime @default(now())
+  updatedAt           DateTime @updatedAt
+}
+
+model Product {
+  id          String   @id @default(cuid())
+  title       String
+  description String
+  // Preț stocat în bani (cenți) pentru a evita erorile de virgulă mobilă
+  priceCents  Int
+  currency    String   @default("ron")
+  imageUrl    String?
+  stock       Int      @default(1)
+  active      Boolean  @default(true)
+  category    String?
+
+  sellerId String
+  seller   User   @relation("SellerProducts", fields: [sellerId], references: [id], onDelete: Cascade)
+
+  orderItems OrderItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([sellerId])
+  @@index([active])
+}
+
+model Order {
+  id                    String      @id @default(cuid())
+  buyerId               String
+  buyer                 User        @relation(fields: [buyerId], references: [id])
+  status                OrderStatus @default(PENDING)
+  totalCents            Int
+  currency              String      @default("ron")
+  platformFeeCents      Int         @default(0)
+  // Referințe Stripe
+  stripeSessionId       String?     @unique
+  stripePaymentIntentId String?
+  // Adresă de livrare (simplificat pentru MVP)
+  shippingName          String?
+  shippingAddress       String?
+  shippingCity          String?
+  shippingPostalCode    String?
+  shippingCountry       String?
+
+  items OrderItem[]
+
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  @@index([buyerId])
+}
+
+model OrderItem {
+  id        String  @id @default(cuid())
+  orderId   String
+  order     Order   @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  productId String
+  product   Product @relation(fields: [productId], references: [id])
+  // Snapshot la momentul cumpărării (prețul se poate schimba ulterior)
+  titleSnapshot String
+  priceCents    Int
+  quantity      Int  @default(1)
+
+  @@index([orderId])
+}
+
+// ---- Modele cerute de Auth.js (NextAuth) Prisma adapter ----
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String?
+  access_token      String?
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String?
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model VerificationToken {
+  identifier String
+  token      String
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
